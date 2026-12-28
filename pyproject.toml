@@ -1,21 +1,21 @@
 [build-system]
-requires = ["setuptools>=61.0", "wheel"]
+requires = ["setuptools>=77.0.3"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "odoo-scaffolder"
-version = "0.1.1"
-description = "A modern scaffolding tool for creating Odoo modules with best practices"
+dynamic = ["version"]
+description = "Create Odoo 17–20 modules interactively or in one command"
 readme = "README.md"
 authors = [
     { name = "Ammar Abu Zahra", email = "ammarya12@gmail.com" }
 ]
-license = { text = "MIT" }
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.7"
 classifiers = [
     "Development Status :: 4 - Beta",
     "Intended Audience :: Developers",
-    "License :: OSI Approved :: MIT License",
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.7",
@@ -24,6 +24,8 @@ classifiers = [
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Topic :: Software Development :: Code Generators",
     "Topic :: Software Development :: Libraries :: Python Modules",
 ]
@@ -36,6 +38,9 @@ Issues = "https://github.com/a-abuzahra/odoo-scaffolder/issues"
 
 [project.scripts]
 odoo-scaffolder = "odoo_scaffolder:main"
+
+[tool.setuptools.dynamic]
+version = {attr = "odoo_scaffolder.__version__"}
 
 [tool.setuptools.packages.find]
 where = ["."]

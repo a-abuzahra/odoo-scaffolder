@@ -1,103 +1,28 @@
-# Quick Start Guide
+# Development and release guide
 
-## Installation
+## Run from source
 
-### Local Development
+From the repository root, use a virtual environment with Python 3.12 or newer for development.
+
 ```bash
-cd /home/ammar/odoo/script/odoo-scaffolder
-pip install -e .
+python -m pip install -e .
+odoo-scaffolder --version
+python -m odoo_scaffolder --help
+python -m unittest discover -v
 ```
 
-### From Source (for distribution)
+## Build and check
+
+Set `__version__` in `odoo_scaffolder/__init__.py`. The CLI and distribution metadata both use this value. Use a clean checkout so the distribution directory contains only the intended release.
+
 ```bash
-pip install /path/to/odoo-scaffolder
-```
-
-## Usage
-
-Simply run:
-```bash
-odoo-scaffolder
-```
-
-Or use Python directly:
-```bash
-python -m odoo_scaffolder
-```
-
-## Package Structure
-
-```
-odoo-scaffolder/
-├── LICENSE                      # MIT License
-├── MANIFEST.in                  # Package manifest for distribution
-├── README.md                    # Full documentation
-├── pyproject.toml               # Modern Python package configuration
-└── odoo_scaffolder/             # Main package
-    ├── __init__.py              # Package entry point
-    ├── __main__.py              # CLI implementation
-    └── icons/                   # Bundled category icons
-        ├── Accounting.png
-        ├── HR.png
-        ├── Base.png
-        ├── Inventory & Procurment.png
-        ├── Sales.png
-        ├── POS.png
-        ├── Manufacturing.png
-        ├── Services.png
-        ├── Website.png
-        └── README.md
-```
-
-## Publishing to PyPI
-
-### Test on TestPyPI first
-```bash
-# Build the package
+python -m pip install build twine
 python -m build
-
-# Upload to TestPyPI
-python -m twine upload --repository testpypi dist/*
-
-# Test installation
-pip install --index-url https://test.pypi.org/simple/ odoo-scaffolder
+python -m twine check --strict dist/*
 ```
 
-### Publish to PyPI
-```bash
-# Build the package
-python -m build
+## Release to PyPI
 
-# Upload to PyPI
-python -m twine upload dist/*
-```
+After reviewing the changes and pushing the tested commit, publish a GitHub release with a matching tag such as `v0.2.0`. Publishing the release triggers `.github/workflows/publish.yml`. The workflow checks the tag, runs the tests, builds both distributions, validates them and exercises the installed CLI before uploading through PyPI Trusted Publishing.
 
-## Development
-
-### Running locally without installation
-```bash
-cd odoo-scaffolder
-python -m odoo_scaffolder
-```
-
-### Testing imports
-```bash
-python -c "from odoo_scaffolder import main; print('Success!')"
-```
-
-### Verifying icon paths
-```bash
-python -c "from odoo_scaffolder.__main__ import get_icon_path; print(get_icon_path('Sales'))"
-```
-
-## GitHub Repository Setup
-
-1. Create a new repository on GitHub
-2. Repository already created at: https://github.com/a-abuzahra/odoo-scaffolder
-
-## Notes
-
-- Icons are bundled with the package (no internet required)
-- Package is installed as `odoo-scaffolder` but imported as `odoo_scaffolder`
-- Entry point is `odoo_scaffolder:main` which points to the main() function
-- All icon files are included in the distribution via MANIFEST.in
+Building locally leaves both artifacts in `dist/`. It does not trigger an upload.

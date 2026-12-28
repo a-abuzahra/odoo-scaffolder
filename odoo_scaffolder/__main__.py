@@ -1,23 +1,20 @@
-#!/usr/bin/env python3
-# -*- coding: utf-8 -*-
-"""
-Odoo Module Scaffolder
-A modern scaffolding tool for creating Odoo modules with best practices.
-"""
+"""Interactive and unattended Odoo module scaffolding."""
 
-import sys
+import argparse
+import os
 import re
 import shutil
-import tty
-import termios
-import os
+import sys
+from pathlib import Path
+from time import perf_counter
 
+from . import __version__
 
-# Category to icon filename mapping
+ODOO_VERSIONS = ("20.0", "19.0", "18.0", "17.0")
 CATEGORY_ICONS = {
+    "Base": "Base.png",
     "Accounting": "Accounting.png",
     "HR": "HR.png",
-    "Base": "Base.png",
     "Inventory": "Inventory & Procurment.png",
     "Sales": "Sales.png",
     "PoS": "POS.png",
@@ -26,294 +23,169 @@ CATEGORY_ICONS = {
     "Website": "Website.png",
 }
 
+# The checklist and both quick paths share the same defaults.
+FEATURES = {
+    "include_tests": ("Tests", True),
+    "include_security": ("Security", True),
+    "include_demo": ("Demo data", False),
+    "include_reports": ("Reports", False),
+    "include_controllers": ("Controllers", False),
+    "include_wizards": ("Wizards", False),
+    "include_data": ("Data", False),
+    "include_src": ("Static assets", False),
+    "include_icon": ("Module icon", True),
+    "add_precommit": ("Pre-commit", True),
+}
 
-def get_icon_path(category):
-    """Get the path to the bundled icon file for a category."""
-    if category not in CATEGORY_ICONS:
-        return None
 
-    # Get the package directory
-    package_dir = os.path.dirname(os.path.abspath(__file__))
-    icon_filename = CATEGORY_ICONS[category]
-    icon_path = os.path.join(package_dir, "icons", icon_filename)
-
-    if os.path.exists(icon_path):
-        return icon_path
-    return None
+def version_cache():
+    root = os.environ.get("XDG_CACHE_HOME") or "~/.cache"
+    return Path(root).expanduser() / "odoo-scaffolder" / "last-version"
 
 
-def copy_icon(source, destination):
-    """Copy an icon file from source to destination."""
+def last_version():
     try:
-        shutil.copy2(source, destination)
-        return True
-    except Exception as e:
-        print(f"\033[33m⚠\033[0m  Warning: Could not copy icon: {str(e)}")
-        return False
+        version = version_cache().read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeError, RuntimeError):
+        return ODOO_VERSIONS[0]
+    return version if version in ODOO_VERSIONS else ODOO_VERSIONS[0]
 
 
-def get_terminal_width():
-    """Get terminal width, default to 80 if unable to determine."""
+def remember_version(version):
     try:
-        return shutil.get_terminal_size().columns
-    except:
-        return 80
+        path = version_cache()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(version + "\n", encoding="utf-8")
+    except (OSError, RuntimeError):
+        pass  # A read-only home directory should not prevent scaffolding.
+
+
+def style(text, code):
+    if not sys.stdout.isatty() or "NO_COLOR" in os.environ:
+        return text
+    return f"\033[{code}m{text}\033[0m"
 
 
 def getch():
-    """Get a single character from user input."""
+    if os.name == "nt":
+        import msvcrt
+
+        key = msvcrt.getwch()
+        if key in ("\x00", "\xe0"):
+            return {"H": "up", "P": "down", "K": "left", "M": "right"}.get(msvcrt.getwch())
+        return key
+
+    import termios
+    import tty
+
     fd = sys.stdin.fileno()
-    old_settings = termios.tcgetattr(fd)
+    settings = termios.tcgetattr(fd)
     try:
-        tty.setraw(fd)
-        ch = sys.stdin.read(1)
+        tty.setcbreak(fd, termios.TCSANOW)
+        return sys.stdin.read(1)
     finally:
-        termios.tcsetattr(fd, termios.TCSADRAIN, old_settings)
-    return ch
+        termios.tcsetattr(fd, termios.TCSANOW, settings)
 
 
-def get_arrow_key():
-    """Read arrow key input."""
-    ch = getch()
-    if ch == '\x1b':  # ESC
-        ch = getch()
-        if ch == '[':
-            ch = getch()
-            return ch
-    elif ch == '\r' or ch == '\n':
-        return 'enter'
-    elif ch == '\x03':  # Ctrl+C
+def read_key():
+    key = getch()
+    if key == "\x1b" and getch() in ("[", "O"):
+        return {"A": "up", "B": "down", "C": "right", "D": "left"}.get(getch())
+    if key in ("\r", "\n"):
+        return "enter"
+    if key in ("", "\x03", "\x04"):
         raise KeyboardInterrupt
-    return ch
+    return key
 
 
 def validate_module_name(name):
-    """
-    Validate module name according to Odoo conventions.
-    Module names should be lowercase, with underscores separating words.
-    """
     if not name:
-        return False, "Module name cannot be empty"
-
-    if not re.match(r'^[a-z][a-z0-9_]*$', name):
-        return False, "Module name must start with a letter and contain only lowercase letters, numbers, and underscores"
-
-    if name.startswith('_'):
-        return False, "Module name cannot start with an underscore"
-
+        return False, "Module name cannot be empty."
+    if not re.fullmatch(r"[a-z][a-z0-9_]*", name):
+        return (
+            False,
+            "Start with a lowercase letter and use only lowercase letters, numbers and underscores.",
+        )
     return True, ""
 
 
 def prompt_module_name():
-    """Prompt user for the module name with Next.js style design."""
-    # Cyan question mark with bold question
-    sys.stdout.write("\033[36m?\033[0m What is your \033[1;36mmodule name\033[0m? ")
-
-    # Gray placeholder
-    placeholder = "my_module"
-    sys.stdout.write(f"\033[90m{placeholder}\033[0m")
-    sys.stdout.flush()
-
-    # Move cursor back to start of placeholder
-    sys.stdout.write("\b" * len(placeholder))
-    sys.stdout.flush()
-
     while True:
-        try:
-            user_input = input().strip()
-
-            if not user_input:
-                # Error message with red X
-                print("\033[31m✖ Module name is required\033[0m")
-                print()
-                # Re-prompt
-                sys.stdout.write("\033[36m?\033[0m What is your \033[1;36mmodule name\033[0m? ")
-                sys.stdout.write(f"\033[90m{placeholder}\033[0m")
-                sys.stdout.flush()
-                sys.stdout.write("\b" * len(placeholder))
-                sys.stdout.flush()
-                continue
-
-            # Validate the module name
-            is_valid, error_message = validate_module_name(user_input)
-
-            if is_valid:
-                # Move cursor up to replace the question line
-                sys.stdout.write("\033[F")
-                sys.stdout.write("\033[K")  # Clear line
-                # Print success with green checkmark
-                print(f"\033[32m✔\033[0m \033[2mWhat is your module name?\033[0m \033[36m{user_input}\033[0m")
-                return user_input
-            else:
-                # Error message
-                print(f"\033[31m✖ {error_message}\033[0m")
-                print()
-                # Re-prompt
-                sys.stdout.write("\033[36m?\033[0m What is your \033[1;36mmodule name\033[0m? ")
-                sys.stdout.write(f"\033[90m{placeholder}\033[0m")
-                sys.stdout.flush()
-                sys.stdout.write("\b" * len(placeholder))
-                sys.stdout.flush()
-
-        except EOFError:
-            print()
-            raise KeyboardInterrupt
+        name = input(style("? ", "36") + style("What is your module name? ", "1")).strip()
+        valid, error = validate_module_name(name)
+        if valid:
+            return name
+        print(style(error, "31"))
 
 
-def prompt_horizontal_select(question, options, default_index=0):
-    """Generic horizontal selection prompt."""
-    selected = default_index
-
-    # Print question
-    print(f"\033[36m?\033[0m \033[1m{question}\033[0m")
-
-    # Print all options horizontally
-    sys.stdout.write("  ")
-    for i, option in enumerate(options):
-        if i == selected:
-            sys.stdout.write(f"\033[36;4m{option}\033[0m")
+def select(question, options, *, index=0, horizontal=False, checked=None):
+    """Render a single choice or a checklist with the same navigation."""
+    multi = checked is not None
+    width, height = shutil.get_terminal_size()
+    horizontal = horizontal and sum(map(len, options)) + 5 * len(options) < width
+    hint = "← → select" if horizontal else "↑ ↓ move"
+    if multi:
+        hint += "   Space toggle"
+    hint += "   Enter continue"
+    print(style("? ", "36") + style(question, "1"))
+    while True:
+        if horizontal:
+            labels = [
+                style(f"[{label}]", "1;36") if i == index else label for i, label in enumerate(options)
+            ]
+            rows = ["  " + " / ".join(labels)]
         else:
-            sys.stdout.write(option)
-        if i < len(options) - 1:
-            sys.stdout.write(" / ")
-    sys.stdout.write("\n")
-    sys.stdout.flush()
+            visible = min(len(options), max(1, height - 3))
+            start = max(0, index - visible + 1)
+            rows = []
+            for i in range(start, start + visible):
+                mark = ("[x] " if checked[i] else "[ ] ") if multi else ""
+                row = ("❯ " if i == index else "  ") + mark + options[i]
+                row = row[: max(1, width - 1)]
+                rows.append(style(row, "1;36") if i == index else row)
+        rows.append(style(hint[: max(1, width - 1)], "2"))
+        print("\n".join(rows), flush=True)
+        key = read_key()
+        # Erase only the rows belonging to the picker.
+        sys.stdout.write(f"\033[{len(rows)}F\033[J")
+        if key == "enter":
+            break
+        if key in ("left", "up"):
+            index = (index - 1) % len(options)
+        elif key in ("right", "down"):
+            index = (index + 1) % len(options)
+        elif key == " " and multi:
+            checked[index] = not checked[index]
 
-    # Listen for arrow keys
-    while True:
-        try:
-            key = get_arrow_key()
-
-            if key == 'C':  # Right arrow
-                if selected < len(options) - 1:
-                    selected += 1
-            elif key == 'D':  # Left arrow
-                if selected > 0:
-                    selected -= 1
-            elif key == 'enter':
-                # Clear the options line
-                sys.stdout.write("\033[F\033[K")
-                # Clear the question line
-                sys.stdout.write("\033[F\033[K")
-                # Print success
-                print(f"\033[32m✔\033[0m \033[2m{question}\033[0m \033[36m{options[selected]}\033[0m")
-                return options[selected]
-            else:
-                continue
-
-            # Redraw options
-            sys.stdout.write("\033[F")  # Move up one line
-            sys.stdout.write("\033[K")  # Clear line
-            sys.stdout.write("  ")
-            for i, option in enumerate(options):
-                if i == selected:
-                    sys.stdout.write(f"\033[36;4m{option}\033[0m")
-                else:
-                    sys.stdout.write(option)
-                if i < len(options) - 1:
-                    sys.stdout.write(" / ")
-            sys.stdout.write("\n")
-            sys.stdout.flush()
-
-        except KeyboardInterrupt:
-            # Clear the options
-            sys.stdout.write("\033[F\033[K")
-            sys.stdout.write("\033[F\033[K")  # Clear question line
-            raise
+    if multi:
+        selected = [label for label, enabled in zip(options, checked) if enabled]
+        answer = ", ".join(selected) or "None"
+    else:
+        answer = options[index]
+    question_rows = (len(question) + 1) // max(width, 1) + 1
+    sys.stdout.write(f"\033[{question_rows}F\033[J")
+    print(style("✔ ", "32") + question + " " + style(answer, "36"))
+    return checked if multi else answer
 
 
-def prompt_odoo_version():
-    """Prompt user for Odoo version with horizontal selection."""
-    return prompt_horizontal_select("Which \033[1;36mOdoo version\033[0m?", ["19.0", "18.0", "17.0"], default_index=0)
+def prompt_odoo_version(default=ODOO_VERSIONS[0]):
+    return select(
+        "Which Odoo version?", ODOO_VERSIONS, index=ODOO_VERSIONS.index(default), horizontal=True
+    )
 
 
-def prompt_yes_no(question, default=True):
-    """Prompt user with Yes/No question."""
-    options = ["Yes", "No"]
-    default_index = 0 if default else 1
-    result = prompt_horizontal_select(question, options, default_index=default_index)
-    return result == "Yes"
-
-
-def prompt_precommit():
-    """Prompt user for pre-commit configuration with vertical selection."""
-    options = [
-        {
-            "value": "yes",
-            "label": "Yes",
-            "description": "adds ruff, black, isort, pylint, and eslint (recommended)"
-        },
-        {
-            "value": "no",
-            "label": "No",
-            "description": "manual formatting and linting"
-        }
-    ]
-    selected = 0  # Default to Yes
-
-    # Print question
-    print("\033[36m?\033[0m Add \033[1;36mpre-commit hooks\033[0m?")
-
-    # Print all options vertically
-    for i, option in enumerate(options):
-        if i == selected:
-            print(f"  \033[36m❯ {option['label']}\033[0m \033[90m- {option['description']}\033[0m")
-        else:
-            print(f"    {option['label']}")
-
-    # Listen for arrow keys
-    while True:
-        try:
-            key = get_arrow_key()
-
-            if key == 'B':  # Down arrow
-                if selected < len(options) - 1:
-                    selected += 1
-            elif key == 'A':  # Up arrow
-                if selected > 0:
-                    selected -= 1
-            elif key == 'enter':
-                # Clear all option lines (1 line per option + question line)
-                total_lines = len(options) + 1
-                for _ in range(total_lines):
-                    sys.stdout.write("\033[F\033[K")
-                # Print success
-                print(f"\033[32m✔\033[0m \033[2mAdd pre-commit hooks?\033[0m \033[36m{options[selected]['label']}\033[0m")
-                return options[selected]['value'] == "yes"
-            else:
-                continue
-
-            # Redraw options
-            sys.stdout.write(f"\033[{len(options)}F")  # Move up to first option
-            for i, option in enumerate(options):
-                sys.stdout.write("\033[K")  # Clear line
-                if i == selected:
-                    print(f"  \033[36m❯ {option['label']}\033[0m \033[90m- {option['description']}\033[0m")
-                else:
-                    print(f"    {option['label']}")
-
-        except KeyboardInterrupt:
-            # Clear all lines
-            total_lines = len(options) + 1
-            for _ in range(total_lines):
-                sys.stdout.write("\033[F\033[K")
-            raise
-
-
-def prompt_module_category():
-    """Prompt user for module category."""
-    categories = [
-        "Accounting",
-        "HR",
-        "Base",
-        "Inventory",
-        "Sales",
-        "PoS",
-        "Manufacturing",
-        "Services",
-        "Website"
-    ]
-    return prompt_horizontal_select("Which \033[1;36mcategory\033[0m?", categories, default_index=0)
+def module_options(name, unattended):
+    version = ODOO_VERSIONS[0]
+    category = "Base"
+    enabled = [default for _, default in FEATURES.values()]
+    if not unattended:
+        defaults = select("Use recommended defaults?", ("Yes", "No"), horizontal=True)
+        version = prompt_odoo_version(last_version())
+        category = select("Which category?", list(CATEGORY_ICONS))
+        if defaults == "No":
+            labels = [label for label, _ in FEATURES.values()]
+            enabled = select("What would you like to include?", labels, checked=enabled)
+    return dict(zip(FEATURES, enabled), module_name=name, odoo_version=version, category=category)
 
 
 def format_module_title(module_name):
@@ -323,8 +195,8 @@ def format_module_title(module_name):
 
 def create_manifest(config):
     """Generate __manifest__.py content."""
-    module_title = format_module_title(config['module_name'])
-    version = config['odoo_version']
+    module_title = format_module_title(config["module_name"])
+    version = config["odoo_version"]
     category = f"PSAE/{config['category']}"
 
     manifest = f'''{{
@@ -339,124 +211,73 @@ def create_manifest(config):
     "depends": ["base"],
     "data": [],'''
 
-    if config.get('include_demo'):
+    if config.get("include_demo"):
         manifest += '\n    "demo": [],'
 
-    if config.get('include_src'):
+    if config.get("include_src"):
         manifest += '\n    "assets": {},'
 
     manifest += '\n    "task_ids": [],\n}'
 
-    return manifest
+    return manifest + "\n"
 
 
 def create_init_file(imports):
     """Create __init__.py content with given imports."""
     if not imports:
         return "# -*- coding: utf-8 -*-\n"
-    return "# -*- coding: utf-8 -*-\n\n" + "\n".join(f"from . import {imp}" for imp in imports)
+    return "# -*- coding: utf-8 -*-\n\n" + "".join(f"from . import {imp}\n" for imp in imports)
 
 
 def scaffold_module(config):
-    """Create the Odoo module structure based on configuration."""
-    module_name = config['module_name']
-    base_path = os.path.join(os.getcwd(), module_name)
+    """Reserve a new directory before writing any files."""
+    name = config["module_name"]
+    valid, error = validate_module_name(name)
+    if not valid:
+        raise ValueError(error)
+    base = Path.cwd() / name
+    base.mkdir()
 
-    # Create base module directory
-    os.makedirs(base_path, exist_ok=True)
+    imports = []
+    for package in ("models", "controllers", "wizards", "reports", "tests"):
+        if package == "models" or config.get(f"include_{package}"):
+            folder = base / package
+            folder.mkdir()
+            (folder / "__init__.py").write_text(create_init_file([]), encoding="utf-8")
+            if package != "tests":
+                imports.append(package)
 
-    # Track subdirectories for root __init__.py
-    root_imports = []
+    (base / "views").mkdir()
+    for flag, folder in (
+        ("include_data", "data"),
+        ("include_demo", "demo"),
+        ("include_src", "static/src"),
+    ):
+        if config.get(flag):
+            (base / folder).mkdir(parents=True)
 
-    # Always create models and views
-    models_path = os.path.join(base_path, "models")
-    os.makedirs(models_path, exist_ok=True)
-    with open(os.path.join(models_path, "__init__.py"), "w") as f:
-        f.write(create_init_file([]))
-    root_imports.append("models")
+    if config.get("include_security"):
+        (base / "security").mkdir()
+        (base / "security/ir.model.access.csv").write_text(
+            "id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink\n",
+            encoding="utf-8",
+        )
+    if config.get("include_icon"):
+        destination = base / "static/description"
+        destination.mkdir(parents=True)
+        icon = Path(__file__).parent / "icons" / CATEGORY_ICONS[config["category"]]
+        shutil.copyfile(icon, destination / "icon.png")
 
-    views_path = os.path.join(base_path, "views")
-    os.makedirs(views_path, exist_ok=True)
-
-    # Create data directory if needed
-    if config.get('include_data'):
-        data_path = os.path.join(base_path, "data")
-        os.makedirs(data_path, exist_ok=True)
-
-    # Create security directory if needed
-    if config.get('include_security'):
-        security_path = os.path.join(base_path, "security")
-        os.makedirs(security_path, exist_ok=True)
-        # Create empty ir.model.access.csv file
-        with open(os.path.join(security_path, "ir.model.access.csv"), "w") as f:
-            f.write("id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink\n")
-
-    # Create controllers directory if needed
-    if config.get('include_controllers'):
-        controllers_path = os.path.join(base_path, "controllers")
-        os.makedirs(controllers_path, exist_ok=True)
-        with open(os.path.join(controllers_path, "__init__.py"), "w") as f:
-            f.write(create_init_file([]))
-        root_imports.append("controllers")
-
-    # Create wizards directory if needed (let's add this as an option)
-    # For now, we'll skip wizards unless explicitly requested
-
-    # Create tests directory if needed
-    if config.get('include_tests'):
-        tests_path = os.path.join(base_path, "tests")
-        os.makedirs(tests_path, exist_ok=True)
-        with open(os.path.join(tests_path, "__init__.py"), "w") as f:
-            f.write(create_init_file([]))
-
-    # Create demo directory if needed
-    if config.get('include_demo'):
-        demo_path = os.path.join(base_path, "demo")
-        os.makedirs(demo_path, exist_ok=True)
-
-    # Create reports directory if needed
-    if config.get('include_reports'):
-        reports_path = os.path.join(base_path, "reports")
-        os.makedirs(reports_path, exist_ok=True)
-        with open(os.path.join(reports_path, "__init__.py"), "w") as f:
-            f.write(create_init_file([]))
-        root_imports.append("reports")
-
-    # Create static/src directory if requested (for JS/CSS assets)
-    if config.get('include_src'):
-        static_src_path = os.path.join(base_path, "static", "src")
-        os.makedirs(static_src_path, exist_ok=True)
-
-    # Create icon if needed
-    if config.get('include_icon'):
-        static_desc_path = os.path.join(base_path, "static", "description")
-        os.makedirs(static_desc_path, exist_ok=True)
-
-        # Copy category-specific icon from bundled icons
-        category = config.get('category')
-        source_icon_path = get_icon_path(category)
-        if source_icon_path:
-            dest_icon_path = os.path.join(static_desc_path, "icon.png")
-            copy_icon(source_icon_path, dest_icon_path)
-
-    # Create root __init__.py
-    with open(os.path.join(base_path, "__init__.py"), "w") as f:
-        f.write(create_init_file(root_imports))
-
-    # Create __manifest__.py
-    with open(os.path.join(base_path, "__manifest__.py"), "w") as f:
-        f.write(create_manifest(config))
-
-    # Create pre-commit configuration if needed
-    if config.get('add_precommit'):
-        create_precommit_config(base_path)
-
-    return base_path
+    (base / "__init__.py").write_text(create_init_file(imports), encoding="utf-8")
+    (base / "__manifest__.py").write_text(create_manifest(config), encoding="utf-8")
+    if config.get("add_precommit"):
+        create_precommit_config(base)
+    return str(base)
 
 
 def create_precommit_config(base_path):
     """Create .pre-commit-config.yaml file."""
-    precommit_content = '''repos:
+    precommit_content = """repos:
   - repo: https://github.com/astral-sh/ruff-pre-commit
     rev: v0.3.0
     hooks:
@@ -486,68 +307,66 @@ def create_precommit_config(base_path):
       - id: eslint
         files: \\.(js|jsx)$
         types: [file]
-'''
+"""
 
-    with open(os.path.join(base_path, ".pre-commit-config.yaml"), "w") as f:
-        f.write(precommit_content)
+    (base_path / ".pre-commit-config.yaml").write_text(precommit_content, encoding="utf-8")
 
 
-def main():
-    """Main scaffolder function."""
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        prog="odoo-scaffolder", description="Create an Odoo module in the current directory."
+    )
+    parser.add_argument("name", nargs="?", help="technical module name, e.g. sale_order_approval")
+    parser.add_argument(
+        "-y",
+        "--yes",
+        action="store_true",
+        help=f"use Odoo {ODOO_VERSIONS[0]}, Base and recommended defaults without prompts",
+    )
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
+    args = parser.parse_args(argv)
+    if args.yes and not args.name:
+        parser.error("provide a module name with -y, e.g. odoo-scaffolder my_module -y")
+    if args.name is not None:
+        valid, error = validate_module_name(args.name)
+        if not valid:
+            parser.error(error)
+    if not args.yes and not (sys.stdin.isatty() and sys.stdout.isatty()):
+        parser.error(
+            "interactive mode needs a terminal. Use odoo-scaffolder my_module -y to skip prompts."
+        )
+
     try:
-        print()  # Initial spacing
-
-        # Collect all configuration
-        config = {}
-
-        # Prompt: Module name
-        config['module_name'] = prompt_module_name()
-
-        # Prompt: Use defaults?
-        use_defaults = prompt_yes_no("Use \033[1;36mdefaults\033[0m?", default=True)
-
-        # Always ask for version and category
-        config['odoo_version'] = prompt_odoo_version()
-        config['category'] = prompt_module_category()
-
-        if use_defaults:
-            # Apply default configuration
-            config['include_demo'] = False
-            config['include_tests'] = True
-            config['include_security'] = True
-            config['include_reports'] = False
-            config['include_controllers'] = False
-            config['include_data'] = False
-            config['include_src'] = False
-            config['include_icon'] = True
-            config['add_precommit'] = True
-        else:
-            # Ask each question individually
-            config['include_demo'] = prompt_yes_no("Include \033[1;36mdemo data\033[0m?", default=False)
-            config['include_tests'] = prompt_yes_no("Include \033[1;36mtests\033[0m?", default=True)
-            config['include_security'] = prompt_yes_no("Include \033[1;36msecurity files\033[0m?", default=True)
-            config['include_reports'] = prompt_yes_no("Include \033[1;36mreports\033[0m?", default=False)
-            config['include_controllers'] = prompt_yes_no("Include \033[1;36mcontrollers\033[0m?", default=False)
-            config['include_data'] = prompt_yes_no("Include \033[1;36mdata directory\033[0m?", default=False)
-            config['include_src'] = prompt_yes_no("Include \033[1;36mstatic/src directory\033[0m?", default=False)
-            config['include_icon'] = prompt_yes_no("Include \033[1;36micon\033[0m?", default=True)
-            config['add_precommit'] = prompt_precommit()
-
-        print()  # Final spacing
-
-        # Generate the module structure
-        print("\033[36m⚙\033[0m  Creating module structure...")
-        module_path = scaffold_module(config)
-        print(f"\033[32m✔\033[0m  Module created successfully at: \033[36m{module_path}\033[0m")
-        print()
-
-    except KeyboardInterrupt:
-        print("\n")
-        sys.exit(0)
-    except Exception as e:
-        print(f"\n\033[31m✖ Error:\033[0m {str(e)}\n")
-        sys.exit(1)
+        print(style("Odoo Scaffolder", "1;36") + style(f"  v{__version__}", "2") + "\n")
+        name = args.name or prompt_module_name()
+        if os.path.lexists(name):
+            raise FileExistsError(name)
+        config = module_options(name, args.yes)
+        print(f"Creating {name} for Odoo {config['odoo_version']} ({config['category']})...")
+        start = perf_counter()
+        path = scaffold_module(config)
+        elapsed = (perf_counter() - start) * 1000
+        if not args.yes:
+            remember_version(config["odoo_version"])
+        if sys.stdout.isatty():
+            done = style("✔ ", "32")
+            print(done + "Created module structure and manifest")
+            if config["include_icon"]:
+                print(done + "Added module icon")
+            if config["add_precommit"]:
+                print(done + "Added pre-commit configuration")
+        print(style("Success!", "1;32") + f" Created {path} in {elapsed:.0f} ms.")
+    except (KeyboardInterrupt, EOFError):
+        print("\nCancelled.", file=sys.stderr)
+        return 130
+    except FileExistsError:
+        print(f"Error: {name} already exists. Choose a different module name.", file=sys.stderr)
+        return 1
+    except OSError as error:
+        print(f"Error: {error}", file=sys.stderr)
+        return 1
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

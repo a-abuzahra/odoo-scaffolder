@@ -1,3 +1,5 @@
 include README.md
+include QUICKSTART.md
 include LICENSE
+recursive-include tests *.py
 recursive-include odoo_scaffolder/icons *.png *.md
