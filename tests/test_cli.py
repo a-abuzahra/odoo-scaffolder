@@ -121,12 +121,25 @@ class ScaffolderTests(unittest.TestCase):
             self.assertEqual(error.exception.code, 2)
         self.assertEqual(list(Path.cwd().iterdir()), [])
 
-    def test_every_category_has_a_bundled_icon(self):
-        for category in cli.CATEGORY_ICONS:
+    def test_category_picker_sets_manifest_and_icon(self):
+        categories = (
+            "Base",
+            "Accounting",
+            "Human Resources",
+            "Supply Chain",
+            "Sales",
+            "POS",
+            "Services",
+            "Website",
+        )
+        self.assertEqual(tuple(cli.CATEGORY_ICONS), categories)
+        for index, category in enumerate(categories):
             with self.subTest(category=category):
-                config = cli.module_options(category.lower(), True)
-                config["category"] = category
-                module = Path(cli.scaffold_module(config))
-                self.assertTrue(
-                    (module / "static/description/icon.png").read_bytes().startswith(b"\x89PNG")
-                )
+                name = f"sample_{index}"
+                self.assertEqual(self.run_cli([name], ENTER * 2 + DOWN * index + ENTER), 0)
+                self.assertEqual(self.manifest(name)["category"], f"PSAE/{category}")
+                icon = (Path(name) / "static/description/icon.png").read_bytes()
+                self.assertTrue(icon.startswith(b"\x89PNG"))
+                if category == "Supply Chain":
+                    expected = Path(cli.__file__).parent / "icons/Manufacturing.png"
+                    self.assertEqual(icon, expected.read_bytes())

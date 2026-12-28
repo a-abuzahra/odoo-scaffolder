@@ -15,7 +15,7 @@ Create an Odoo module in the current directory. Inspired by `create-next-app`, t
 python -m pip install odoo-scaffolder
 ```
 
-The scaffolder runs on Python 3.7+ with no runtime dependencies. All nine category icons are bundled, so module creation works offline.
+The scaffolder runs on Python 3.7+ with no runtime dependencies. Category icons are bundled, so module creation works offline.
 
 ## Quick start
 
@@ -38,7 +38,7 @@ Use a lowercase letter first, followed by lowercase letters, digits or underscor
 
 1. Choose whether to use the recommended defaults.
 2. Pick an Odoo version with ← →. The first run starts at 20.0. Later runs start at your last successful interactive selection.
-3. Choose a category with ↑ ↓ and press Enter. The category sets the manifest category and icon.
+3. Use ↑ ↓ to choose Base, Accounting, Human Resources, Supply Chain, Sales, POS, Services or Website. Press Enter to set the manifest category and icon.
 4. If you chose **No** to defaults, use ↑ ↓ to move through one checklist, Space to toggle items and Enter to create the module.
 
 Press Ctrl+C during setup to cancel. The version preference is stored in `~/.cache/odoo-scaffolder/last-version` or under `$XDG_CACHE_HOME` when set. Set `NO_COLOR=1` to disable colors.

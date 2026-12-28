@@ -14,11 +14,10 @@ ODOO_VERSIONS = ("20.0", "19.0", "18.0", "17.0")
 CATEGORY_ICONS = {
     "Base": "Base.png",
     "Accounting": "Accounting.png",
-    "HR": "HR.png",
-    "Inventory": "Inventory & Procurment.png",
+    "Human Resources": "HR.png",
+    "Supply Chain": "Manufacturing.png",
     "Sales": "Sales.png",
-    "PoS": "POS.png",
-    "Manufacturing": "Manufacturing.png",
+    "POS": "POS.png",
     "Services": "Services.png",
     "Website": "Website.png",
 }
